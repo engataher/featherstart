@@ -1,0 +1,59 @@
+# Builds every push and pull request. A tag such as v1.0.0 also publishes a GitHub release
+# with the zip and its SHA-256. Release: bump the version in src/App.cs and CHANGELOG.md, then
+#   git tag v1.0.1 && git push origin v1.0.1
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build and package
+        shell: powershell
+        run: |
+          $version = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME.TrimStart('v') } else { '0.0.0-dev' }
+          .\package.ps1 -Version $version -GitHubRepo $env:GITHUB_REPOSITORY
+
+      - name: Upload build
+        id: upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: featherstart
+          path: release/*.zip
+          if-no-files-found: error
+
+      # Code signing through SignPath Foundation. Enable after SignPath approves the project:
+      # 1. add the repository secret SIGNPATH_API_TOKEN;
+      # 2. fill in organization-id from your SignPath dashboard;
+      # 3. uncomment this step and change the release step to upload signed/*.zip.
+      # - name: Sign with SignPath
+      #   if: github.ref_type == 'tag'
+      #   uses: signpath/github-action-submit-signing-request@v1
+      #   with:
+      #     api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+      #     organization-id: 'YOUR-SIGNPATH-ORGANIZATION-ID'
+      #     project-slug: 'featherstart'
+      #     signing-policy-slug: 'release-signing'
+      #     github-artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      #     wait-for-completion: true
+      #     output-artifact-directory: 'signed'
+
+      - name: Publish GitHub release
+        if: github.ref_type == 'tag'
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $zip = (Get-ChildItem release\*.zip).FullName
+          gh release create $env:GITHUB_REF_NAME $zip release\SHA256SUMS.txt `
+            --title "Featherstart $($env:GITHUB_REF_NAME)" --notes-file CHANGELOG.md
